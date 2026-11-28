@@ -482,16 +482,6 @@ pub async fn sync_mail<E: HttpExchange>(
     if let Err(stop) = run.all(request, &mut out, emit).await {
         match stop {
             Asked::Stop(why) => out.stop(why),
-            // A shared mailbox the server won't open (#482): there is none at that address
-            // (`ErrorNonExistentMailbox`), or the caller has no rights to it, which Exchange says
-            // as `ErrorItemNotFound` (or `ErrorAccessDenied`, or a folder it lacks) so as not to
-            // tell who has a mailbox. Said plainly, as the owner needs to know which.
-            Asked::Code(
-                ResponseCode::ItemNotFound | ResponseCode::AccessDenied | ResponseCode::FolderNotFound | ResponseCode::NonExistentMailbox,
-            ) if !request.mailbox.is_empty() => {
-                out.incomplete = true;
-                out.line(SHARED_NOT_OPENED);
-            }
             Asked::Code(_) | Asked::Bad | Asked::Lost | Asked::Unreadable => {
                 out.incomplete = true;
                 out.line("The server's answer couldn't be used");
@@ -572,7 +562,23 @@ impl<E: HttpExchange> Run<'_, E> {
             self.push(request, emit).await?;
         }
         // What the server calls its special folders: the Inbox first, and what each folder is.
-        let specials = self.specials().await?;
+        let specials = match self.specials().await {
+            Ok(specials) => specials,
+            // A shared mailbox the server won't open (#482): there is none at that address
+            // (`ErrorNonExistentMailbox`), or the caller has no rights to it, which Exchange says
+            // as `ErrorItemNotFound` (or `ErrorAccessDenied`, or a folder it lacks) so as not to
+            // tell who has a mailbox. Said plainly, as the owner needs to know which. Only this
+            // ask, the one that opens the mailbox, is read so: the same codes from a later ask of a
+            // mailbox that did open are about one folder or message, not the mailbox.
+            Err(Asked::Code(
+                ResponseCode::ItemNotFound | ResponseCode::AccessDenied | ResponseCode::FolderNotFound | ResponseCode::NonExistentMailbox,
+            )) if !request.mailbox.is_empty() => {
+                out.incomplete = true;
+                out.line(SHARED_NOT_OPENED);
+                return Ok(());
+            }
+            Err(other) => return Err(other),
+        };
         if specials.inbox.is_none() {
             out.incomplete = true;
             // (A shared mailbox whose Inbox alone the server won't show is one it won't open, as

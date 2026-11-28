@@ -2543,8 +2543,8 @@ pub fn show(app: &mut MailApp, ctx: &egui::Context) {
                 .account(*account)
                 .map(|a| (a.email.clone(), a.kind == mailcraft_model::AccountKind::Exchange))
                 .unwrap_or_default();
-            // (An Exchange server account's is opened with its own server and password, #482: no
-            // Microsoft sign-in is asked for.)
+            // (A shared mailbox added to an Exchange server account is opened with the owner's
+            // server and password, #482: no Microsoft sign-in is asked for.)
             let (about, checking_words) = if exchange {
                 (
                     tl!(

@@ -349,16 +349,7 @@ pub fn ews_resolve_request_for(s: &Session, account: Id, texts: &[String]) -> Re
     }
     // (A shared mailbox's address list is its owner's server's, asked as the owner.)
     let (url, username, trusted) = connection(&s.mailbox, a, server);
-    Ok(EwsResolveRequest {
-        account,
-        email: a.email.clone(),
-        url,
-        username,
-        trusted,
-        texts: asked,
-        address_list: false,
-        address_list_held: None,
-    })
+    Ok(EwsResolveRequest { account, email: a.email.clone(), url, username, trusted, texts: asked, address_list: false, address_list_held: None })
 }
 
 /// What the host is to download the whole address list of `account` with (#1393): its Offline

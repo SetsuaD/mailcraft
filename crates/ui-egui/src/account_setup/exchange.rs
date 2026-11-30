@@ -343,7 +343,7 @@ impl AccountSetup {
         if app.unconfirmed {
             return None;
         }
-        let id = app.ews_sign_in_of(id);
+        let id = app.ews_credential_account(id);
         let a = app.session.mailbox.account(id).filter(|a| a.kind == AccountKind::Exchange && !a.email.is_empty())?;
         let mut w = AccountSetup::blank(Page::ExchangeChecking);
         w.email = line(&a.email, LINE);

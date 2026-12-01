@@ -95,6 +95,21 @@ fn a_run_for_the_shared_mailbox_names_it_and_uses_the_owners_server_as_it_is_now
     assert_eq!((fetch.url.as_str(), fetch.username.as_str(), fetch.trusted.len()), (URL, "CORP\\ada", 64));
 }
 
+#[test]
+fn a_shared_mailbox_with_no_address_is_never_read_as_its_owners_mailbox() {
+    let (mut s, owner) = session();
+    let id = add(&mut s, owner, SHARED);
+    // A mailbox file can say anything: a shared mailbox whose address is blank would name no
+    // mailbox, and a run of it would read the owner's own.
+    s.mailbox.account_mut(id).unwrap().email = "  ".into();
+    let why = ews_mail_request(&s, id, false).unwrap_err().to_string();
+    assert!(why.contains("no address"), "{why}");
+    assert!(ews_fetch_request(&s, id, None, 10).is_err());
+    assert!(ews_resolve_request_for(&s, id, &["Zoe".into()]).is_err());
+    // The owner's own runs name no mailbox, as before.
+    assert!(ews_mail_request(&s, owner, false).unwrap().mailbox.is_empty());
+}
+
 fn result(account: Id, email: &str, folders: EwsFolderDeltas) -> EwsMailResult {
     EwsMailResult {
         account,

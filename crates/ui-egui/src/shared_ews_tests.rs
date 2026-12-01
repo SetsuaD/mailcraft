@@ -203,6 +203,23 @@ fn a_shared_mailbox_being_added_whose_owners_password_is_refused_forgets_the_own
     assert!(a.jmap_refused.contains(&owner));
 }
 
+#[test]
+fn a_shared_mailbox_removed_while_its_run_goes_on_still_has_the_owners_refused_password_forgotten() {
+    let (mut a, owner, shared, _, feed) = window();
+    a.passwords.insert(owner, TYPED.into());
+    a.dialog = Some(Dialog::SharedMailbox { account: owner, address: SHARED.into(), error: String::new(), checking: Some(shared) });
+    a.begin_shared_check(shared).unwrap();
+    send(&mut a, &feed, piece(shared));
+    // The owner closes the dialog while the run goes on: the shared mailbox is removed again
+    // (#2153 review). The run's last word is that the owner's password was turned down.
+    a.drop_shared_check(shared);
+    assert!(a.session.mailbox.account(shared).is_none());
+    send(&mut a, &feed, EwsMailResult { partial: false, auth_refused: true, ..piece(shared) });
+    assert!(a.sync_rx.is_none(), "the run is over");
+    assert!(!a.passwords.contains_key(&owner), "the password it went with was the owner's: forgotten");
+    assert!(a.jmap_refused.contains(&owner), "and no round tries it again by itself");
+}
+
 /// The shared mailbox's run is turned down for the owner's password; then the owner signs in again
 /// and their own run goes through.
 fn refused_then_signed_in_again(a: &mut MailApp, owner: Id, shared: Id, feed: &Sender) {
@@ -241,4 +258,18 @@ fn a_shared_mailbox_whose_run_stopped_at_the_certificate_waits_for_the_owner() {
     a.jmap_refused.insert(shared);
     assert!(!a.can_sync_quietly(shared));
     assert!(a.can_sync_quietly(owner), "the owner's own isn't held by it");
+}
+
+#[test]
+fn a_certificate_question_the_shared_mailboxs_run_meets_shows_on_its_card_and_its_owners() {
+    let (mut a, owner, shared, _, feed) = window();
+    a.passwords.insert(owner, TYPED.into());
+    a.execute("ui.sync", json!({"account": shared})).unwrap();
+    send(&mut a, &feed, EwsMailResult { partial: false, untrusted: "an invented certificate".into(), ..piece(shared) });
+    // Noted under the account it signs in as (#2153 review): both cards say so.
+    assert!(a.ews_certificate.contains_key(&owner));
+    for id in [shared, owner] {
+        let card = crate::backstage::account_detail(&a, a.session.mailbox.account(id).unwrap());
+        assert!(card.contains("certificate needs your say"), "{card}");
+    }
 }

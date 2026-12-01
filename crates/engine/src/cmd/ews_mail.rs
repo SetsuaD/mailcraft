@@ -163,6 +163,11 @@ fn ews_account(mb: &Mailbox, account: Id) -> Result<(&Account, &EwsServer), CmdE
     let holder = if a.is_archive() {
         mb.archive_owner(account).ok_or_else(|| failed!("the account {name} is the online archive of is gone", name = a.name))?
     } else if a.is_shared() {
+        // (A shared mailbox with no address of its own would be read as its owner's own mailbox,
+        // which a run would take in as the shared one's: a mailbox file can say that, #2153 review.)
+        if a.email.trim().is_empty() {
+            return Err(failed!("{name} is a shared mailbox with no address: remove it and add it again", name = a.name));
+        }
         mb.ews_owner_of(account)
             .ok_or_else(|| failed!("{name} is a shared mailbox whose account is gone: remove it and add it again", name = a.name))?
     } else {

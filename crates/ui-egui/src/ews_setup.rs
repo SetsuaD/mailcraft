@@ -187,6 +187,12 @@ pub enum EwsSetupEvent {
 }
 
 impl MailApp {
+    /// Whether a certificate question waits for `account`: its own, or that of the account it signs
+    /// in as (a shared mailbox's owner, #482), where its first run notes one (#2153 review).
+    pub(crate) fn ews_certificate_asks(&self, account: Id) -> bool {
+        self.ews_certificate.contains_key(&account) || self.ews_certificate.contains_key(&self.ews_credential_account(account))
+    }
+
     /// What File › Info says of how an Exchange server account's last run signed in, in words;
     /// `None` before any run has.
     pub(crate) fn ews_sign_in_words(&self, account: Id) -> Option<&'static str> {
@@ -247,7 +253,7 @@ pub(crate) fn info_rows(app: &mut MailApp, ui: &mut egui::Ui, t: &crate::theme::
             ui.label(egui::RichText::new(text).monospace().size(11.0).color(t.text_dim));
         });
     }
-    if app.ews_certificate.contains_key(&a.id) {
+    if app.ews_certificate_asks(a.id) {
         ui.horizontal(|ui| {
             ui.add_space(36.0);
             ui.label(egui::RichText::new(tl!("The server shows a certificate that needs your say.")).font(regular(11.5)).color(t.orange));

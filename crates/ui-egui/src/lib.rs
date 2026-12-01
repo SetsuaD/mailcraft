@@ -2230,8 +2230,11 @@ pub(crate) enum MailRun {
     Imap { account: Id, opening: u64, rx: Receiver<SyncResult> },
     /// `opening`: the mailbox opening it was started under ([`Session::openings`]).
     Jmap { account: Id, opening: u64, pieces: Receiver<mailcraft_model::sync::JmapMailResult> },
-    /// An Exchange server account's run ([`ews_mail`]).
-    Ews { account: Id, opening: u64, pieces: Receiver<mailcraft_model::sync::EwsMailResult> },
+    /// An Exchange server account's run ([`ews_mail`]). `signer`: the account whose password it
+    /// went with, as it was when the run started (a shared mailbox's owner, #482, or an online
+    /// archive's, #1818): a shared mailbox being added may be removed again before the run ends,
+    /// and its owner can't be found from it then.
+    Ews { account: Id, signer: Id, opening: u64, pieces: Receiver<mailcraft_model::sync::EwsMailResult> },
 }
 
 impl MailApp {

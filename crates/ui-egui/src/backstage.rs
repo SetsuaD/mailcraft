@@ -171,7 +171,7 @@ pub(crate) fn ews_line(app: &MailApp, a: &mailcraft_model::Account) -> String {
     let Some(host) = host else { return tl!("Exchange server · no usable server address").to_string() };
     let mut line = crate::i18n::fmt(tl!("Exchange server {host}"), &[("host", host)]);
     // A certificate the system doesn't trust, which only the owner can decide about.
-    if app.ews_certificate.contains_key(&a.id) {
+    if app.ews_certificate_asks(a.id) {
         line = crate::i18n::fmt(tl!("{line} · the server's certificate needs your say"), &[("line", &line)]);
     }
     // The folders the last run couldn't read, as the owner knows them.

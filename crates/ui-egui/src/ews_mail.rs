@@ -314,7 +314,7 @@ impl MailApp {
         self.ews_run_said = false;
         // (Something made here while the run is under way calls it off to go up first, as a Microsoft account's does.)
         self.sync_run = Some((account, Some(self.waiting_to_go(account)), false, quiet));
-        self.sync_rx = Some(MailRun::Ews { account, opening: self.session.openings(), pieces });
+        self.sync_rx = Some(MailRun::Ews { account, signer, opening: self.session.openings(), pieces });
         // (Send/Receive Progress: under way from now, the server's folders first.)
         self.session.sync_progress.phase(account, if inbox_pass { SyncPhase::Inbox } else { SyncPhase::Folders });
         self.session.sync_status = tl!("Sending and receiving…").to_string();
@@ -345,8 +345,8 @@ impl MailApp {
     /// [`MailApp::poll_sync`].
     pub(crate) fn poll_ews(&mut self) {
         for _ in 0..4 {
-            let Some(MailRun::Ews { account, opening, pieces }) = &self.sync_rx else { return };
-            let (account, opening) = (*account, *opening);
+            let Some(MailRun::Ews { account, signer, opening, pieces }) = &self.sync_rx else { return };
+            let (account, signer, opening) = (*account, *signer, *opening);
             let piece = match pieces.try_recv() {
                 Ok(piece) => piece,
                 Err(TryRecvError::Empty) => return,
@@ -384,7 +384,6 @@ impl MailApp {
             let untrusted = !piece.untrusted.is_empty();
             self.ews_run_trouble |= untrusted;
             // The server answered with its folders or its mail: it took the password (#802).
-            let signer = self.ews_credential_account(account);
             if piece.server_answered() {
                 self.keep_accepted_password(signer);
             }
@@ -395,7 +394,7 @@ impl MailApp {
             if untrusted {
                 // (Under the mailbox an online archive is of: File › Info shows the owner's card,
                 // and the archive signs in with the owner's trust, #1834 review.)
-                self.ews_certificate.insert(self.ews_credential_account(account), piece.untrusted.clone());
+                self.ews_certificate.insert(signer, piece.untrusted.clone());
             }
             match apply_ews_mail(&mut self.session, piece) {
                 Ok(said) => {
@@ -451,9 +450,9 @@ impl MailApp {
             } else if whole {
                 // It went through: that password is worth remembering (when the owner lets it be,
                 // and no piece said so before), and nothing is left of the last run's problems.
-                let signer = self.ews_credential_account(account);
                 self.keep_accepted_password(signer);
-                self.ews_certificate.remove(&account);
+                // (Under the account it signed in as, where the question was noted.)
+                self.ews_certificate.remove(&signer);
                 self.ews_password_accepted(signer);
                 self.note_sync_problems(account, &[], true);
             }

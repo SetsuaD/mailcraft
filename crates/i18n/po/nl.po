@@ -26985,6 +26985,11 @@ msgstr "{name} is een JMAP-account, en deze versie verzendt en ontvangt daar nog
 msgid "{name} is a shared mailbox whose account is gone: remove it and add it again"
 msgstr "{name} is een gedeeld postvak waarvan het account is verdwenen: verwijder het en voeg het opnieuw toe"
 
+#. what a command says
+#: crates/engine/src/cmd/ews_mail.rs
+msgid "{name} is a shared mailbox with no address: remove it and add it again"
+msgstr ""
+
 #. android, interface
 #: apps/mailcraft-android/app/src/main/kotlin/work/mailcraft/android/MovePerson.kt crates/ui-egui/src/move_contacts.rs
 #, fuzzy

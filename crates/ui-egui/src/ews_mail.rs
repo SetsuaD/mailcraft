@@ -341,7 +341,9 @@ impl MailApp {
     pub(crate) fn let_go_of_password_question(&mut self, next: Option<&dialogs::Dialog>) {
         let Some(dialogs::Dialog::Password { account, outgoing: false, .. }) = &self.dialog else { return };
         let account = *account;
-        if self.ews_password_then.is_none() || matches!(next, Some(dialogs::Dialog::Password { account: again, outgoing: false, .. }) if *again == account) {
+        if self.ews_password_then.is_none()
+            || matches!(next, Some(dialogs::Dialog::Password { account: again, outgoing: false, .. }) if *again == account)
+        {
             return;
         }
         // (Taken first: what settling it puts in the window must not find it there.)

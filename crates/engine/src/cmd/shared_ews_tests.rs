@@ -312,8 +312,15 @@ fn an_older_build_reads_a_shared_exchange_mailbox_as_a_kind_it_does_not_know() {
 
 /// A message of the owner's Inbox as a run brings it: by the owner's server ids.
 fn on_owners_server(s: &mut Session, owner: Id) -> Id {
-    apply_ews_mail(s, result(owner, OWNER, EwsFolderDeltas { changed: vec![folder("OWNER-INBOX", "Inbox", FolderKind::Inbox)], afresh: true, ..Default::default() }))
-        .unwrap();
+    apply_ews_mail(
+        s,
+        result(
+            owner,
+            OWNER,
+            EwsFolderDeltas { changed: vec![folder("OWNER-INBOX", "Inbox", FolderKind::Inbox)], afresh: true, ..Default::default() },
+        ),
+    )
+    .unwrap();
     let inbox = s.mailbox.folder_by_server(owner, "OWNER-INBOX").unwrap();
     let id = s.mailbox.alloc_id();
     let server = ServerMessage { id: "OWNER-ITEM".into(), folder: "OWNER-INBOX".into(), change_key: "CK".into(), ..Default::default() };
@@ -342,7 +349,10 @@ fn removing_a_shared_mailbox_puts_back_what_was_moved_into_it_from_its_owners_ma
         // And mail of the shared mailbox's own, which goes with it.
         let own = s.mailbox.alloc_id();
         let server = ServerMessage { id: "SHARED-ITEM".into(), folder: "SHARED-INBOX".into(), ..Default::default() };
-        s.mailbox.messages.insert(own, Arc::new(Message { id: own, account: id, folder: shared_inbox, subject: "Theirs".into(), server: Some(server), ..Default::default() }));
+        s.mailbox.messages.insert(
+            own,
+            Arc::new(Message { id: own, account: id, folder: shared_inbox, subject: "Theirs".into(), server: Some(server), ..Default::default() }),
+        );
         if how == "Mailbox::remove_account" {
             s.mailbox.remove_account(id).unwrap();
         } else {

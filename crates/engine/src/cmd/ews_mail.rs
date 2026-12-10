@@ -281,8 +281,10 @@ pub fn ews_mail_request(s: &Session, account: Id, light: bool) -> Result<EwsMail
     if !light {
         request.threads = super::thread_ids::to_ask(mb, account);
         // And the owner's signature, which Outlook on the web keeps in the mailbox (#484): only in a
-        // run of the mailbox itself, as an online archive (#1818) has no options of its own.
-        request.signature = !request.archive;
+        // run of the mailbox itself, as an online archive (#1818) has no options of its own. Not in
+        // a shared mailbox's run (#482): the options it would read are the owner's own, signed in
+        // as the owner, and they are taken in by the owner's run.
+        request.signature = !request.archive && request.mailbox.is_empty();
     }
     Ok(request)
 }

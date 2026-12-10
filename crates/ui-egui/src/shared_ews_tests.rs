@@ -273,3 +273,90 @@ fn a_certificate_question_the_shared_mailboxs_run_meets_shows_on_its_card_and_it
         assert!(card.contains("certificate needs your say"), "{card}");
     }
 }
+
+/// Not kept, and said so, in the add dialog: what each way of ending a shared mailbox's first read
+/// without its Inbox leaves (#2153 review).
+fn not_kept(a: &MailApp, shared: Id, owner: Id) {
+    assert!(a.session.mailbox.account(shared).is_none(), "removed again");
+    assert!(!a.shared_checking.contains(&shared), "no longer checking");
+    assert!(a.ews_password_then.is_none(), "nothing left to start it later");
+    assert!(a.session.mailbox.account(owner).is_some(), "the owner is untouched");
+}
+
+fn checking_in_the_dialog(a: &mut MailApp, owner: Id, shared: Id) {
+    a.dialog = Some(Dialog::SharedMailbox { account: owner, address: SHARED.into(), error: String::new(), checking: Some(shared) });
+}
+
+fn said_in_the_dialog(a: &MailApp) -> String {
+    match &a.dialog {
+        Some(Dialog::SharedMailbox { error, checking: None, .. }) => error.clone(),
+        other => panic!("the add dialog stays with the reason: {}", other.is_some()),
+    }
+}
+
+#[test]
+fn a_shared_mailbox_being_added_whose_run_ends_without_its_last_piece_is_not_left_checking() {
+    let (mut a, owner, shared, _, feed) = window();
+    a.passwords.insert(owner, TYPED.into());
+    checking_in_the_dialog(&mut a, owner, shared);
+    a.begin_shared_check(shared).unwrap();
+    // The host's thread ends with no last piece.
+    feed.lock().unwrap().take();
+    a.poll_sync();
+    assert!(a.sync_rx.is_none(), "the run is over");
+    not_kept(&a, shared, owner);
+    assert!(!said_in_the_dialog(&a).is_empty());
+}
+
+#[test]
+fn a_shared_mailbox_being_added_whose_last_piece_cannot_be_taken_in_is_not_left_checking() {
+    let (mut a, owner, shared, _, feed) = window();
+    a.passwords.insert(owner, TYPED.into());
+    checking_in_the_dialog(&mut a, owner, shared);
+    a.begin_shared_check(shared).unwrap();
+    // A last piece that names another mailbox: refused, as for any account.
+    send(&mut a, &feed, EwsMailResult { partial: false, email: OWNER.into(), ..piece(shared) });
+    assert!(a.sync_rx.is_none(), "the run is over");
+    not_kept(&a, shared, owner);
+    assert!(!said_in_the_dialog(&a).is_empty());
+}
+
+#[test]
+fn closing_the_owners_sign_in_by_close_dialog_settles_a_shared_mailbox_being_added() {
+    let (mut a, owner, shared, jobs, _) = window();
+    a.begin_shared_check(shared).unwrap();
+    assert!(matches!(a.dialog, Some(Dialog::Password { account, .. }) if account == owner));
+    assert_eq!(a.ews_password_then, Some(shared));
+    a.execute("ui.closeDialog", json!({})).unwrap();
+    not_kept(&a, shared, owner);
+    // A password typed for the owner later goes with the owner's own run, never the one put aside.
+    let started = a.sign_in_answered(owner, Some(TYPED)).unwrap();
+    assert_eq!(started["started"], true, "{started}");
+    let jobs = jobs.lock().unwrap();
+    let (request, _) = jobs.last().expect("a run was handed to the host");
+    assert_eq!((request.account, request.mailbox.as_str()), (owner, ""));
+}
+
+#[test]
+fn another_dialog_in_place_of_the_owners_sign_in_settles_a_shared_mailbox_being_added() {
+    let (mut a, owner, shared, _, _) = window();
+    a.begin_shared_check(shared).unwrap();
+    // The same question again leaves it waiting on the answer.
+    let again = Dialog::open("password", &a, &json!({"account": owner}));
+    a.set_dialog(again);
+    assert!(a.shared_checking.contains(&shared) && a.ews_password_then == Some(shared));
+    let other = Dialog::open("password", &a, &json!({"account": shared}));
+    a.set_dialog(other);
+    not_kept(&a, shared, owner);
+}
+
+#[test]
+fn a_shared_mailbox_being_added_while_work_offline_blocks_its_run_is_not_kept_and_says_why() {
+    let (mut a, owner, shared, jobs, _) = window();
+    a.begin_shared_check(shared).unwrap();
+    a.session.prefs.offline = true;
+    let why = a.sign_in_answered(owner, Some(TYPED)).unwrap_err();
+    assert_eq!(why, crate::send_receive::said());
+    assert!(jobs.lock().unwrap().is_empty(), "nothing went to the server");
+    not_kept(&a, shared, owner);
+}

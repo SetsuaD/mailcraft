@@ -305,14 +305,48 @@ impl MailApp {
     pub(crate) fn sign_in_answered(&mut self, account: Id, typed: Option<&str>) -> Result<Value, String> {
         let then = self.ews_password_then.take().filter(|shared| self.session.mailbox.ews_owner_of(*shared).is_some_and(|owner| owner.id == account));
         match typed {
-            Some(password) => self.execute("ui.sync", json!({"account": then.unwrap_or(account), "password": password})),
+            Some(password) => {
+                let started = self.execute("ui.sync", json!({"account": then.unwrap_or(account), "password": password}));
+                // The run couldn't start (Work Offline is on, say): a shared mailbox being added
+                // is not kept, and the dialog says why, rather than checking on with no run to
+                // finish it (#2153 review).
+                if let (Err(why), Some(shared)) = (&started, then) {
+                    self.end_shared_check_unread(shared, why.clone());
+                }
+                started
+            }
             None => {
-                if let Some(shared) = then.filter(|shared| self.shared_checking.contains(shared)) {
-                    self.finish_shared_check(shared, Err(tl!("The shared mailbox couldn't be read.").to_string()));
+                if let Some(shared) = then {
+                    self.end_shared_check_unread(shared, tl!("The shared mailbox couldn't be read.").to_string());
                 }
                 Ok(Value::Null)
             }
         }
+    }
+
+    /// A shared mailbox being added (#482) whose reading ended without its Inbox read: not kept,
+    /// with `why` in the dialog (or the status bar when the dialog is gone). Nothing for one that
+    /// isn't being added, kept already or gone.
+    pub(crate) fn end_shared_check_unread(&mut self, shared: Id, why: String) {
+        if self.shared_checking.contains(&shared) {
+            self.finish_shared_check(shared, Err(why));
+        }
+    }
+
+    /// The owner's Sign In dialog that a shared mailbox's run asked with (#482) is put aside by
+    /// something other than its own buttons (`ui.closeDialog`, another dialog in its place): as
+    /// closing it says, the shared mailbox being added is not kept, and what is typed later for
+    /// the owner goes with the owner's own run, never the abandoned one (#2153 review). Not when
+    /// the dialog put in its place asks for the same password again.
+    pub(crate) fn let_go_of_password_question(&mut self, next: Option<&dialogs::Dialog>) {
+        let Some(dialogs::Dialog::Password { account, outgoing: false, .. }) = &self.dialog else { return };
+        let account = *account;
+        if self.ews_password_then.is_none() || matches!(next, Some(dialogs::Dialog::Password { account: again, outgoing: false, .. }) if *again == account) {
+            return;
+        }
+        // (Taken first: what settling it puts in the window must not find it there.)
+        self.dialog = None;
+        let _ = self.sign_in_answered(account, None);
     }
 
     /// A Send/Receive of the Exchange server account `account`; `p` may carry the password the owner
@@ -443,6 +477,9 @@ impl MailApp {
                     } else {
                         self.session.sync_status = tl!("Send/Receive stopped unexpectedly").to_string();
                     }
+                    // A shared mailbox being added (#482) whose run ended so is not kept: the
+                    // dialog says why rather than checking on with no run (#2153 review).
+                    self.end_shared_check_unread(account, tl!("Send/Receive stopped unexpectedly").to_string());
                     self.start_after_folder_look(then);
                     return;
                 }
@@ -532,6 +569,11 @@ impl MailApp {
                         self.status(e.to_string());
                     }
                     self.session.driver.sending.doubted();
+                    // Its last piece refused, a shared mailbox being added (#482) that the run
+                    // hadn't kept yet is not kept, with the reason (#2153 review).
+                    if last {
+                        self.end_shared_check_unread(account, e.to_string());
+                    }
                     // A piece that was refused is not skipped over: the run is called off, and the
                     // pages after it (read from the state it would have kept) are left out by the
                     // engine, whichever of them still come ([`apply_ews_mail`]).

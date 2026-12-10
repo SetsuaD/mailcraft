@@ -2862,6 +2862,7 @@ impl MailApp {
         self.windows.dialog_gen = self.windows.dialog_gen.wrapping_add(1);
         self.windows.dialog_for = None;
         self.let_go_of_pin_question();
+        self.let_go_of_password_question(next.as_ref());
         self.dialog = next;
     }
 

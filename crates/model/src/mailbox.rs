@@ -798,13 +798,25 @@ struct Identity {
 /// it doesn't know, or can't be read) is read for what says which account it is, and no more: not
 /// its servers or its sign-in, which nothing here could use for it, and every other field is kept
 /// as it was ([`AsWritten`]). Every other account is read as it always was.
+/// The kind a shared mailbox opened through an Exchange server account (#482) is written with, as
+/// an online archive is written with one of its own ([`crate::archive`]): a MailCraft without them
+/// keeps it whole as an account of a kind it doesn't know ([`AccountKind::Unknown`]), never kept in
+/// step, rather than reading it as an Exchange server account of its own, whose copy of its owner's
+/// settings would sign in as the owner and read the owner's mailbox into it. Read back here, it is
+/// the Exchange server account's shared mailbox it was.
+pub(crate) const SHARED_EXCHANGE_KIND: &str = "exchangeShared";
+
 fn read_accounts<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Vec<Account>, D::Error> {
     let written = crate::load_limit::capped_vec::<_, serde_json::Value>(deserializer)?;
     let mut accounts = Vec::with_capacity(written.len());
     for mut value in written {
         // (An online archive is written with a kind of its own, which versions without archives
         // don't know and so keep whole: it is an Exchange server account's, #1818.)
-        if value.get("kind").and_then(serde_json::Value::as_str) == Some(crate::archive::ARCHIVE_KIND)
+        // (So is a shared mailbox opened through an Exchange server account, which a version
+        // without them would read as an Exchange server account of its own and sign in to with
+        // its owner's settings, reading the owner's mailbox into it, #482, #2153 review.)
+        let kind = value.get("kind").and_then(serde_json::Value::as_str);
+        if (kind == Some(crate::archive::ARCHIVE_KIND) || kind == Some(SHARED_EXCHANGE_KIND))
             && let Some(fields) = value.as_object_mut()
         {
             fields.insert("kind".into(), serde_json::Value::String("exchange".into()));
@@ -847,10 +859,11 @@ fn write_accounts<S: serde::Serializer>(accounts: &[Account], serializer: S) -> 
                 fields.insert("id".into(), account.id.into());
                 list.serialize_element(&fields)?;
             }
-            None if account.is_archive() => {
+            None if account.is_archive() || account.is_ews_shared() => {
+                let kind = if account.is_archive() { crate::archive::ARCHIVE_KIND } else { SHARED_EXCHANGE_KIND };
                 let mut value = serde_json::to_value(account).map_err(serde::ser::Error::custom)?;
                 if let Some(fields) = value.as_object_mut() {
-                    fields.insert("kind".into(), serde_json::Value::String(crate::archive::ARCHIVE_KIND.into()));
+                    fields.insert("kind".into(), serde_json::Value::String(kind.into()));
                 }
                 list.serialize_element(&value)?;
             }
@@ -986,6 +999,12 @@ impl Account {
     /// Whether it is a shared mailbox opened through another account ([`Account::shared_of`]).
     pub fn is_shared(&self) -> bool {
         self.shared_of.is_some()
+    }
+
+    /// Whether it is a shared mailbox opened through an Exchange server account (#482): one of
+    /// Exchange's kind that is a shared mailbox, whatever its owner is now.
+    pub fn is_ews_shared(&self) -> bool {
+        self.kind == AccountKind::Exchange && self.is_shared()
     }
 
     /// Whether it is the online archive of another account ([`Account::archive_of`]).
@@ -1982,7 +2001,10 @@ impl Mailbox {
         }
         // (An online archive taken away by itself: moves into it the server hasn't made go back
         // first, as [`Mailbox::remove_archive`] does, #1834 review.)
-        if self.account(id).is_some_and(Account::is_archive) {
+        // So does a shared mailbox opened through an Exchange server account taken away by itself
+        // (by its owner, or when its server won't open it): a move into it from its owner's mailbox
+        // keeps the owner's server id until the server makes it, #2153 review.
+        if self.account(id).is_some_and(|a| a.is_archive() || a.is_ews_shared()) {
             self.put_back_moves_into(Some(id));
         }
         let going: HashSet<Id> =

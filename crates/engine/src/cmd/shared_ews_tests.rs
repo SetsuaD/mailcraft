@@ -4,8 +4,10 @@
 //! sign-in it uses (its owner's, as they are now), what a run names, and that its folders and mail
 //! are its own.
 
-use mailcraft_model::sync::{EwsFolderDeltas, EwsMailResult, EwsMessagePage, GraphFolder, GraphMessage, ServerMessage};
-use mailcraft_model::{AccountKind, Address, FolderKind, Id, KeepOffline};
+use std::sync::Arc;
+
+use mailcraft_model::sync::{EwsFolderDeltas, EwsMailResult, EwsMessagePage, EwsSignature, GraphFolder, GraphMessage, ServerMessage};
+use mailcraft_model::{AccountKind, Address, FolderKind, Id, KeepOffline, Mailbox, Message};
 use serde_json::json;
 
 use crate::Session;
@@ -280,4 +282,121 @@ fn a_shared_mailbox_follows_its_exchange_owners_settings() {
     let listed = s.run("account.list", &json!({})).unwrap();
     let it = listed["accounts"].as_array().unwrap().iter().find(|a| a["id"] == id).unwrap().clone();
     assert_eq!((it["keepOffline"].as_str(), it["askBeforeDeletingConversation"].as_bool()), (Some("1w"), Some(false)), "as its owner's");
+}
+
+/// A MailCraft from before shared mailboxes of Exchange server accounts (#2153 review) must not read
+/// one as an Exchange server account of its own: its copy of the owner's settings would sign in as
+/// the owner, with no mailbox named, and read the owner's own mail into it. It is written with a
+/// kind of its own, as an online archive is, which such a version keeps whole as a kind it doesn't
+/// know and never keeps in step; read back here, it is the shared mailbox it was.
+#[test]
+fn an_older_build_reads_a_shared_exchange_mailbox_as_a_kind_it_does_not_know() {
+    let (mut s, owner) = session();
+    let id = add(&mut s, owner, SHARED);
+    let written = serde_json::to_value(&s.mailbox).unwrap();
+    let accounts = written["accounts"].as_array().unwrap();
+    let kind_of = |id: Id| accounts.iter().find(|a| a["id"] == json!(id)).unwrap()["kind"].clone();
+    assert_eq!(kind_of(id), "exchangeShared");
+    assert_eq!(kind_of(owner), "exchange", "its owner is written as it always was");
+    // What a version without them makes of that kind: one it doesn't know, never kept in step.
+    let older = serde_json::from_value::<AccountKind>(json!("exchangeShared")).unwrap();
+    assert_eq!(older, AccountKind::Unknown);
+    assert!(!older.has_server());
+    let mut read: Mailbox = serde_json::from_value(written).unwrap();
+    assert!(read.repair().is_empty(), "{:?}", read.repair());
+    let back = read.account(id).unwrap();
+    assert_eq!((back.kind, back.shared_of, back.email.as_str()), (AccountKind::Exchange, Some(owner), SHARED));
+    assert!(back.as_written.is_none(), "read as what it is, not kept as a stranger's");
+    assert_eq!(read.ews_owner_of(id).map(|o| o.id), Some(owner));
+}
+
+/// A message of the owner's Inbox as a run brings it: by the owner's server ids.
+fn on_owners_server(s: &mut Session, owner: Id) -> Id {
+    apply_ews_mail(s, result(owner, OWNER, EwsFolderDeltas { changed: vec![folder("OWNER-INBOX", "Inbox", FolderKind::Inbox)], afresh: true, ..Default::default() }))
+        .unwrap();
+    let inbox = s.mailbox.folder_by_server(owner, "OWNER-INBOX").unwrap();
+    let id = s.mailbox.alloc_id();
+    let server = ServerMessage { id: "OWNER-ITEM".into(), folder: "OWNER-INBOX".into(), change_key: "CK".into(), ..Default::default() };
+    let m = Message { id, account: owner, folder: inbox, subject: "Kickoff".into(), server: Some(server), ..Default::default() };
+    s.mailbox.messages.insert(id, Arc::new(m));
+    id
+}
+
+/// Mail moved from the owner's mailbox into a shared mailbox keeps the owner's server id until the
+/// server moves it. When the shared mailbox goes (removed by its owner, or by the window when its
+/// server won't open it), that mail goes back where the owner's server still has it, as mail moved
+/// into an online archive does, rather than going with it: the owner's reads would never bring it
+/// back, as nothing changed on the server (#2153 review). The shared mailbox's own mail goes.
+#[test]
+fn removing_a_shared_mailbox_puts_back_what_was_moved_into_it_from_its_owners_mailbox() {
+    for how in ["account.removeSharedMailbox", "Mailbox::remove_account"] {
+        let (mut s, owner) = session();
+        let id = add(&mut s, owner, SHARED);
+        let moved = on_owners_server(&mut s, owner);
+        let owners_inbox = s.mailbox.folder_by_server(owner, "OWNER-INBOX").unwrap();
+        let shared_inbox = s.mailbox.folder_of_kind(id, FolderKind::Inbox).unwrap();
+        s.mailbox.move_message(moved, shared_inbox).unwrap();
+        let m = s.mailbox.message(moved).unwrap();
+        assert_eq!((m.account, m.folder), (id, shared_inbox), "{how}: in the shared mailbox now");
+        assert_eq!(m.server.as_ref().map(|s| s.folder.as_str()), Some("OWNER-INBOX"), "{how}: the server hasn't moved it");
+        // And mail of the shared mailbox's own, which goes with it.
+        let own = s.mailbox.alloc_id();
+        let server = ServerMessage { id: "SHARED-ITEM".into(), folder: "SHARED-INBOX".into(), ..Default::default() };
+        s.mailbox.messages.insert(own, Arc::new(Message { id: own, account: id, folder: shared_inbox, subject: "Theirs".into(), server: Some(server), ..Default::default() }));
+        if how == "Mailbox::remove_account" {
+            s.mailbox.remove_account(id).unwrap();
+        } else {
+            s.run(how, &json!({"id": id})).unwrap();
+        }
+        assert!(s.mailbox.account(id).is_none(), "{how}");
+        let back = s.mailbox.message(moved).unwrap_or_else(|| panic!("{how}: the moved message was dropped"));
+        assert_eq!((back.account, back.folder), (owner, owners_inbox), "{how}: back where the owner's server has it");
+        assert!(s.mailbox.message(own).is_none(), "{how}: the shared mailbox's own mail went with it");
+    }
+}
+
+/// Removing the owner takes its shared mailboxes with it, and the mail moved into them goes with
+/// the owner's: nothing is put back into an account that is going.
+#[test]
+fn removing_the_owner_takes_what_was_moved_into_its_shared_mailbox_with_it() {
+    let (mut s, owner) = session();
+    let id = add(&mut s, owner, SHARED);
+    let moved = on_owners_server(&mut s, owner);
+    let shared_inbox = s.mailbox.folder_of_kind(id, FolderKind::Inbox).unwrap();
+    s.mailbox.move_message(moved, shared_inbox).unwrap();
+    s.run("account.remove", &json!({"id": owner})).unwrap();
+    assert!(s.mailbox.account(id).is_none() && s.mailbox.message(moved).is_none());
+}
+
+/// #962's calendars and contacts are an Exchange server account's own: a shared mailbox opened
+/// through one has none read, neither by a Send/Receive nor by the calendar's own reads.
+#[test]
+fn a_shared_exchange_mailbox_has_no_calendar_or_contacts_read() {
+    use crate::cmd::ews_directory::{Part, ews_directory_request};
+    let (mut s, owner) = session();
+    let id = add(&mut s, owner, SHARED);
+    let request = ews_mail_request(&s, id, false).unwrap();
+    assert!(request.directory.is_none(), "a Send/Receive of the shared mailbox reads no calendar");
+    for part in [Part::Whole, Part::Calendar] {
+        assert!(ews_directory_request(&s, id, None, None, part, true).is_err(), "refused for the shared mailbox");
+    }
+    // The owner's are read as before.
+    assert!(ews_mail_request(&s, owner, false).unwrap().directory.is_some());
+    assert!(ews_directory_request(&s, owner, None, None, Part::Calendar, true).is_ok());
+}
+
+/// The signature Outlook on the web keeps (#484, read with #2165) is the signed-in user's: a shared
+/// mailbox's run signs in as its owner, so it never asks for it (the owner's own run does), and a
+/// result that brings one all the same makes no signature of the shared mailbox's.
+#[test]
+fn a_shared_mailboxs_run_never_reads_the_signature() {
+    let (mut s, owner) = session();
+    let id = add(&mut s, owner, SHARED);
+    assert!(!ews_mail_request(&s, id, false).unwrap().signature, "not asked in the shared mailbox's run");
+    assert!(ews_mail_request(&s, owner, false).unwrap().signature, "the owner's own run asks");
+    let found = EwsSignature { html: "<div>Ada</div>".into(), text: "Ada".into(), on_new: true, on_reply: false };
+    let before = s.mailbox.signatures.len();
+    apply_ews_mail(&mut s, EwsMailResult { signature: Some(found), ..result(id, SHARED, EwsFolderDeltas::default()) }).unwrap();
+    assert_eq!(s.mailbox.signatures.len(), before, "nothing taken in under the shared mailbox");
+    assert_eq!(s.mailbox.account(id).and_then(|a| a.ews.as_ref()).map(|e| e.signature_seen), Some(0));
 }

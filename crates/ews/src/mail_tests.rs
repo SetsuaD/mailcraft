@@ -823,7 +823,9 @@ fn a_shared_inbox_found_and_then_not_read_leaves_the_run_unfinished() {
     let (pieces, _) = run_as(&client().with_mailbox(SHARED), &standin, &EwsMailRequest { mailbox: SHARED.into(), ..request() });
     assert!(subjects(&pieces).is_empty());
     assert!(!last(&pieces).whole, "{:?}", last(&pieces));
-    assert_eq!(last(&pieces).errors, vec![crate::run::SHARED_NOT_OPENED.to_owned()]);
+    // The mailbox was opened (its folders came), so it isn't said to be one the server won't open
+    // (#2153 review).
+    assert_eq!(last(&pieces).errors, vec!["Some folders couldn't be read from the server".to_owned()]);
 }
 
 #[test]

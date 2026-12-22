@@ -140,12 +140,33 @@ impl MailApp {
     /// `signer`'s password went through: what is reached with it and was held by its being turned
     /// down (#482: the shared mailboxes too, whose runs sign in with it) is read by itself again.
     /// One whose own run waits on the certificate question still waits.
-    fn ews_password_accepted(&mut self, signer: Id) {
+    pub(crate) fn ews_password_accepted(&mut self, signer: Id) {
         for id in self.ews_reached_with(signer) {
             if !self.ews_certificate.contains_key(&id) {
                 self.jmap_refused.remove(&id);
             }
         }
+    }
+
+    /// A run of `account` stopped at a certificate that needs the owner's say (`fingerprint`): noted
+    /// under the account it signs in as, whose server and trust it is, with whose run goes on once it
+    /// is answered (the first that stopped at it).
+    pub(crate) fn note_ews_certificate(&mut self, account: Id, fingerprint: &str) {
+        let signer = self.ews_credential_account(account);
+        if self.ews_certificate.insert(signer, fingerprint.to_owned()).is_some() {
+            return;
+        }
+        if self.session.mailbox.ews_owner_of(account).is_some() {
+            self.ews_certificate_run.insert(signer, account);
+        } else {
+            self.ews_certificate_run.remove(&signer);
+        }
+    }
+
+    /// A run that signs in as `signer` went through: nothing is left of a certificate question.
+    pub(crate) fn ews_certificate_fine(&mut self, signer: Id) {
+        self.ews_certificate.remove(&signer);
+        self.ews_certificate_run.remove(&signer);
     }
 
     /// The owner has had their say on the certificate of `account`'s server (it is trusted now, or
@@ -154,7 +175,10 @@ impl MailApp {
     /// run that stopped at the question goes on at once (the first, when more than one did: the
     /// others go with the next round); the account's own when none did.
     pub(crate) fn ews_certificate_settled(&mut self, account: Id) {
-        let mut waited = None;
+        // (A shared mailbox's run notes the question under the account it signs in as: the run that
+        // goes on is the shared mailbox's all the same, #2153 review.)
+        let run = self.ews_certificate_run.remove(&account);
+        let mut waited = run.filter(|shared| self.session.mailbox.ews_owner_of(*shared).is_some_and(|owner| owner.id == account));
         for id in self.ews_reached_with(account) {
             self.jmap_refused.remove(&id);
             if self.ews_certificate.remove(&id).is_some() {
@@ -361,6 +385,24 @@ impl MailApp {
         }
     }
 
+    /// A Send/Receive of `account` asked for the password of `signer`, the account it signs in as:
+    /// what is typed goes on with a shared mailbox's run (#482), or with `signer`'s own. Asked again
+    /// for `signer`'s own while a shared mailbox's run waits on the same password, it goes on with
+    /// that one, and `signer`'s goes with the next round; another shared mailbox takes the place of
+    /// the one that waited, whose adding ends there: none is left checking with no run to finish it
+    /// (#2153 review).
+    fn password_goes_on_with(&mut self, account: Id, signer: Id) {
+        let owner_of = |id: Id| self.session.mailbox.ews_owner_of(id).map(|owner| owner.id);
+        let (shared, waited) = (owner_of(account).is_some(), self.ews_password_then);
+        if !shared && waited.is_some_and(|waited| owner_of(waited) == Some(signer)) {
+            return;
+        }
+        self.ews_password_then = shared.then_some(account);
+        if let Some(waited) = waited.filter(|waited| *waited != account) {
+            self.end_shared_check_unread(waited, tl!("The shared mailbox couldn't be read.").to_string());
+        }
+    }
+
     /// A shared mailbox being added (#482) whose reading ended without its Inbox read: not kept,
     /// with `why` in the dialog (or the status bar when the dialog is gone). Nothing for one that
     /// isn't being added, kept already or gone.
@@ -421,7 +463,7 @@ impl MailApp {
             // (The owner's password is asked for; what is typed goes with the shared mailbox's run,
             // which was the one asked for: a shared mailbox being added is read then. An online
             // archive's is its owner's Send/Receive, as before #482.)
-            self.ews_password_then = self.session.mailbox.ews_owner_of(account).is_some().then_some(account);
+            self.password_goes_on_with(account, signer);
             return Ok(json!({"pending": "password"}));
         };
         // The owner asked: a password turned down before is tried again.
@@ -572,7 +614,7 @@ impl MailApp {
             if untrusted {
                 // (Under the mailbox an online archive is of: File › Info shows the owner's card,
                 // and the archive signs in with the owner's trust, #1834 review.)
-                self.ews_certificate.insert(signer, piece.untrusted.clone());
+                self.note_ews_certificate(account, &piece.untrusted);
             }
             // The stretch of the calendar it read counts as read (#1274), once it was taken in.
             let stretch = piece.directory.as_deref().and_then(crate::ews_calendar::read_stretch);
@@ -662,7 +704,7 @@ impl MailApp {
                     self.set_dialog(dialog);
                     // (A shared mailbox's run, #482: what is typed goes on with it, as when the
                     // password is first asked for.)
-                    self.ews_password_then = self.session.mailbox.ews_owner_of(account).is_some().then_some(account);
+                    self.password_goes_on_with(account, signer);
                 } else if asked {
                     self.ews_ask_again = Some(signer);
                 }
@@ -674,7 +716,7 @@ impl MailApp {
                 // and no piece said so before), and nothing is left of the last run's problems.
                 self.keep_accepted_password(signer);
                 // (Under the account it signed in as, where the question was noted.)
-                self.ews_certificate.remove(&signer);
+                self.ews_certificate_fine(signer);
                 self.ews_password_accepted(signer);
                 self.note_sync_problems(account, &[], true);
             }

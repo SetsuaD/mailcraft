@@ -357,9 +357,15 @@ impl MailApp {
         }
     }
 
-    /// Whether the first run of a shared mailbox being added has to wait for another to end.
+    /// Whether the first run of a shared mailbox being added has to wait for another to end: also
+    /// for the Exchange runs beside the first and for marks being written, which a Send/Receive
+    /// doesn't start beside (#2153 review).
     fn shared_check_waits(&self) -> bool {
-        self.sync_rx.is_some() || self.graph_rx.is_some() || self.signing_in.is_some()
+        self.sync_rx.is_some()
+            || self.graph_rx.is_some()
+            || self.signing_in.is_some()
+            || self.ews_extra_syncing()
+            || self.send_gate.is_some()
     }
 
     /// Call off the run under way, at its next safe place, and put its account first in line
@@ -384,6 +390,7 @@ impl MailApp {
             self.keep_sync_problems(left.account, &[said]);
             return;
         }
+        self.ews_extras_make_way();
         let whose = if self.sync_rx.is_some() {
             // (Its end puts it back in line itself.)
             if let Some((whose, baseline, _, quiet)) = self.sync_run {

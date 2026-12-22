@@ -97,6 +97,24 @@ fn a_run_for_the_shared_mailbox_names_it_and_uses_the_owners_server_as_it_is_now
     assert_eq!((fetch.url.as_str(), fetch.username.as_str(), fetch.trusted.len()), (URL, "CORP\\ada", 64));
 }
 
+/// An owner with no user name of its own signs in with its address, and a run says the name it signed
+/// in as: the shared mailbox's run says the owner's, and what it brings is taken in (#2153 review).
+#[test]
+fn a_shared_mailboxs_run_is_taken_in_when_its_owner_signs_in_with_its_address() {
+    let mut s = Session::empty();
+    let owner = s.run("account.add", &json!({"email": OWNER, "kind": "exchange", "ews": {"url": URL}})).unwrap()["id"].as_u64().unwrap();
+    let id = add(&mut s, owner, SHARED);
+    let request = ews_mail_request(&s, id, false).unwrap();
+    assert_eq!((request.username.as_str(), request.email.as_str()), (OWNER, SHARED));
+    let listed = || EwsFolderDeltas { changed: vec![folder("SHARED-INBOX", "Inbox", FolderKind::Inbox)], afresh: true, ..Default::default() };
+    // (A run signed in under another name is still refused, the shared mailbox's own address too.)
+    for other in ["eve@example.org", SHARED] {
+        assert!(apply_ews_mail(&mut s, EwsMailResult { username: other.into(), ..result(id, SHARED, listed()) }).is_err(), "{other}");
+    }
+    apply_ews_mail(&mut s, EwsMailResult { username: request.username, ..result(id, SHARED, listed()) }).unwrap();
+    assert!(s.mailbox.folder_by_server(id, "SHARED-INBOX").is_some());
+}
+
 #[test]
 fn a_shared_mailbox_with_no_address_is_never_read_as_its_owners_mailbox() {
     let (mut s, owner) = session();
@@ -363,6 +381,105 @@ fn removing_a_shared_mailbox_puts_back_what_was_moved_into_it_from_its_owners_ma
         assert_eq!((back.account, back.folder), (owner, owners_inbox), "{how}: back where the owner's server has it");
         assert!(s.mailbox.message(own).is_none(), "{how}: the shared mailbox's own mail went with it");
     }
+}
+
+/// Only what was moved in from the owner's mailbox goes back to it, whatever the ids say: a server
+/// may give a folder of the shared mailbox the id of one of the owner's, and mail the shared
+/// mailbox downloaded itself goes with it, never into the owner's account (#2153 review).
+#[test]
+fn a_shared_mailboxs_own_mail_never_goes_to_its_owner_even_under_the_same_folder_id() {
+    let (mut s, owner) = session();
+    let id = add(&mut s, owner, SHARED);
+    let moved = on_owners_server(&mut s, owner);
+    let owners_inbox = s.mailbox.folder_by_server(owner, "OWNER-INBOX").unwrap();
+    let shared_inbox = s.mailbox.folder_of_kind(id, FolderKind::Inbox).unwrap();
+    // Theirs, under the folder id of the owner's Inbox; one moved out to the owner's and back.
+    let theirs = |s: &mut Session, item: &str| {
+        let own = s.mailbox.alloc_id();
+        let server = ServerMessage { id: item.into(), folder: "OWNER-INBOX".into(), ..Default::default() };
+        let m = Message { id: own, account: id, folder: shared_inbox, subject: "Theirs".into(), server: Some(server), ..Default::default() };
+        s.mailbox.messages.insert(own, Arc::new(m));
+        own
+    };
+    let (own, there_and_back) = (theirs(&mut s, "SHARED-ITEM"), theirs(&mut s, "SHARED-ITEM-2"));
+    let holder = |s: &Session, m: Id| s.mailbox.message(m).unwrap().server.as_ref().unwrap().held_by;
+    s.mailbox.move_message(there_and_back, owners_inbox).unwrap();
+    assert_eq!(holder(&s, there_and_back), Some(id), "the shared mailbox still has it");
+    s.mailbox.move_message(there_and_back, shared_inbox).unwrap();
+    assert_eq!(holder(&s, there_and_back), None, "back where it is");
+    s.mailbox.move_message(moved, shared_inbox).unwrap();
+    assert_eq!(holder(&s, moved), Some(owner));
+    // Kept in the file, so that removing it after a restart does the same.
+    s.mailbox = serde_json::from_value(serde_json::to_value(&s.mailbox).unwrap()).unwrap();
+    s.mailbox.remove_account(id).unwrap();
+    let back = s.mailbox.message(moved).expect("the owner's own mail is kept");
+    assert_eq!((back.account, back.folder), (owner, owners_inbox));
+    assert_eq!(holder(&s, moved), None);
+    for gone in [own, there_and_back] {
+        assert!(s.mailbox.message(gone).is_none(), "the shared mailbox's own mail went with it");
+    }
+}
+
+/// Moved in by way of this computer, or on into a second shared mailbox, it goes back to the mailbox
+/// whose server has it, not away with the shared mailbox it was in last (#2153 review).
+#[test]
+fn mail_moved_in_by_a_detour_goes_back_to_the_mailbox_whose_server_has_it() {
+    let (mut s, owner) = session();
+    let (first, second) = (add(&mut s, owner, SHARED), add(&mut s, owner, "sales@example.org"));
+    let inbox = |s: &Session, account: Id| s.mailbox.folder_of_kind(account, FolderKind::Inbox).unwrap();
+    // The owner's, by way of a folder on this computer.
+    let moved = on_owners_server(&mut s, owner);
+    let here = s.mailbox.local_account();
+    let kept = s.mailbox.add_folder(here, None, "Kept here").unwrap();
+    s.mailbox.move_message(moved, kept).unwrap();
+    s.mailbox.move_message(moved, inbox(&s, second)).unwrap();
+    // The first shared mailbox's, into the second.
+    apply_ews_mail(&mut s, result(first, SHARED, EwsFolderDeltas { changed: vec![folder("SHARED-INBOX", "Inbox", FolderKind::Inbox)], afresh: true, ..Default::default() })).unwrap();
+    let theirs = s.mailbox.alloc_id();
+    let server = ServerMessage { id: "SHARED-ITEM".into(), folder: "SHARED-INBOX".into(), ..Default::default() };
+    let m = Message { id: theirs, account: first, folder: inbox(&s, first), subject: "Theirs".into(), server: Some(server), ..Default::default() };
+    s.mailbox.messages.insert(theirs, Arc::new(m));
+    s.mailbox.move_message(theirs, inbox(&s, second)).unwrap();
+    s.mailbox.remove_account(second).unwrap();
+    let account_of = |s: &Session, m: Id| s.mailbox.message(m).map(|m| m.account);
+    assert_eq!(account_of(&s, moved), Some(owner), "the owner's server has it");
+    assert_eq!(account_of(&s, theirs), Some(first), "the first shared mailbox's has it");
+}
+
+/// Moved in, undone and done again, it is still the owner's server that has it.
+#[test]
+fn a_move_into_a_shared_mailbox_done_again_after_undo_still_goes_back_to_the_owner() {
+    let (mut s, owner) = session();
+    let id = add(&mut s, owner, SHARED);
+    let moved = on_owners_server(&mut s, owner);
+    let owners_inbox = s.mailbox.folder_by_server(owner, "OWNER-INBOX").unwrap();
+    let shared_inbox = s.mailbox.folder_of_kind(id, FolderKind::Inbox).unwrap();
+    s.run("mail.move", &json!({"ids": [moved], "folder": shared_inbox})).unwrap();
+    s.run("edit.undo", &json!({})).unwrap();
+    assert_eq!(s.mailbox.message(moved).unwrap().account, owner);
+    s.run("edit.redo", &json!({})).unwrap();
+    assert_eq!(s.mailbox.message(moved).unwrap().account, id);
+    s.mailbox.remove_account(id).unwrap();
+    let back = s.mailbox.message(moved).expect("not lost with the shared mailbox");
+    assert_eq!((back.account, back.folder), (owner, owners_inbox));
+}
+
+/// The same by way of a folder on this computer: undone, it lies there again with its server's
+/// record, and the owner's mailbox still holds it (#2153 review).
+#[test]
+fn undoing_a_move_from_this_computer_into_a_shared_mailbox_keeps_what_its_server_said() {
+    let (mut s, owner) = session();
+    let id = add(&mut s, owner, SHARED);
+    let moved = on_owners_server(&mut s, owner);
+    let here = s.mailbox.local_account();
+    let kept = s.mailbox.add_folder(here, None, "Kept here").unwrap();
+    s.mailbox.move_message(moved, kept).unwrap();
+    let shared_inbox = s.mailbox.folder_of_kind(id, FolderKind::Inbox).unwrap();
+    s.run("mail.move", &json!({"ids": [moved], "folder": shared_inbox})).unwrap();
+    s.run("edit.undo", &json!({})).unwrap();
+    let m = s.mailbox.message(moved).unwrap();
+    assert_eq!((m.account, m.folder, m.moving_out.is_some()), (here, kept, false));
+    assert_eq!(m.server.as_ref().map(|s| (s.id.as_str(), s.held_by)), Some(("OWNER-ITEM", Some(owner))));
 }
 
 /// Removing the owner takes its shared mailboxes with it, and the mail moved into them goes with

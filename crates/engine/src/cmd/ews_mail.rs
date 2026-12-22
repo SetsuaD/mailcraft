@@ -460,8 +460,10 @@ fn receiving(mb: &Mailbox, account: Id, email: &str, url: &str, username: &str) 
         return Err(failed!("this Send/Receive was for the server {name} named before", name = a.name));
     }
     // (Compared as `account.edit` compares the name: in lower case, so that a name it takes as
-    // the same mailbox is never another account here.)
-    let signs_in_as = Some(server.username.trim()).filter(|name| !name.is_empty()).unwrap_or(a.email.trim());
+    // the same mailbox is never another account here. A shared mailbox's run signs in as its owner,
+    // #482: with the owner's address when the owner has no user name, never with its own.)
+    let named = connection(mb, a, server).1;
+    let signs_in_as = Some(named.trim()).filter(|name| !name.is_empty()).unwrap_or(a.email.trim());
     if !username.trim().is_empty() && signs_in_as.to_lowercase() != username.trim().to_lowercase() {
         return Err(failed!("this Send/Receive was for another account, not for {name}", name = a.name));
     }

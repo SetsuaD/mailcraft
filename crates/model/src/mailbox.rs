@@ -3293,6 +3293,11 @@ impl Mailbox {
         let given_up = self.message(id).filter(|m| m.account == account && self.sent_copy_given_up(m)).map(|m| (m.placed.clone(), m.synced));
         let (uid, synced) = self.imap_side(id, folder, account, &remote, waits)?;
         let m = self.message_mut(id)?;
+        // Into another account with its server's record of it, whose mailbox that is goes with it
+        // (#2153 review). Moved on before its server was told, it is still where it was first.
+        if m.account != account && let Some(server) = m.server.as_mut() {
+            server.held_by = Some(server.held_by.unwrap_or(m.account)).filter(|holder| *holder != account);
+        }
         // (The UID belonged to the old folder.)
         m.lies_in(folder, account, uid, synced);
         if let Some((placed, synced)) = given_up {

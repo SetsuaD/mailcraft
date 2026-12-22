@@ -274,6 +274,77 @@ fn a_certificate_question_the_shared_mailboxs_run_meets_shows_on_its_card_and_it
     }
 }
 
+/// The account and mailbox of the last run the host was asked for.
+fn last_run(jobs: &Jobs) -> (Id, String) {
+    jobs.lock().unwrap().last().map(|(request, _)| (request.account, request.mailbox.clone())).expect("a run was handed to the host")
+}
+
+/// The run that stopped at the certificate question goes on once it is answered, though the
+/// question is kept under the owner (#2153 review): the shared mailbox's, or the owner's own.
+#[test]
+fn the_run_that_stopped_at_the_certificate_question_is_the_one_that_goes_on() {
+    for shared_stopped in [true, false] {
+        let (mut a, owner, shared, jobs, feed) = window();
+        a.passwords.insert(owner, TYPED.into());
+        let (stopped, email, mailbox) = if shared_stopped { (shared, SHARED, SHARED) } else { (owner, OWNER, "") };
+        a.execute("ui.sync", json!({"account": stopped})).unwrap();
+        send(&mut a, &feed, EwsMailResult { account: stopped, email: email.into(), partial: false, untrusted: "an invented certificate".into(), ..piece(stopped) });
+        assert!(a.sync_rx.is_none() && a.ews_certificate.contains_key(&owner));
+        let before = jobs.lock().unwrap().len();
+        a.ews_certificate_settled(owner);
+        assert_eq!(jobs.lock().unwrap().len(), before + 1, "one run starts");
+        assert_eq!(last_run(&jobs), (stopped, mailbox.to_owned()));
+        assert!(a.ews_certificate.is_empty() && a.ews_certificate_run.is_empty(), "nothing is left of the question");
+        assert!(!a.jmap_refused.contains(&shared) && !a.jmap_refused.contains(&owner));
+    }
+}
+
+/// A question asked by the owner's own run after a shared mailbox's was answered is the owner's.
+#[test]
+fn a_later_certificate_question_of_the_owners_own_run_goes_on_with_the_owners() {
+    let (mut a, owner, shared, jobs, feed) = window();
+    a.passwords.insert(owner, TYPED.into());
+    a.execute("ui.sync", json!({"account": shared})).unwrap();
+    send(&mut a, &feed, EwsMailResult { partial: false, untrusted: "an invented certificate".into(), ..piece(shared) });
+    // The owner's own run goes through (the server shows its old certificate again).
+    a.execute("ui.sync", json!({"account": owner})).unwrap();
+    send(&mut a, &feed, EwsMailResult { email: OWNER.into(), partial: false, whole: true, ..piece(owner) });
+    assert!(a.ews_certificate.is_empty() && a.ews_certificate_run.is_empty());
+    a.execute("ui.sync", json!({"account": owner})).unwrap();
+    send(&mut a, &feed, EwsMailResult { email: OWNER.into(), partial: false, untrusted: "another".into(), ..piece(owner) });
+    a.ews_certificate_settled(owner);
+    assert_eq!(last_run(&jobs), (owner, String::new()));
+}
+
+/// Asked for the owner's password twice, once for a shared mailbox being added and once for the
+/// owner's own Send/Receive, what is typed still reads the shared mailbox (#2153 review).
+#[test]
+fn the_owners_password_asked_for_again_still_goes_on_with_the_shared_mailbox_being_added() {
+    let (mut a, owner, shared, jobs, _) = window();
+    a.begin_shared_check(shared).unwrap();
+    assert_eq!(a.ews_password_then, Some(shared));
+    let again = a.execute("ui.sync", json!({"account": owner})).unwrap();
+    assert_eq!(again["pending"], "password", "{again}");
+    assert!(matches!(a.dialog, Some(Dialog::Password { account, .. }) if account == owner));
+    assert!(a.shared_checking.contains(&shared) && a.ews_password_then == Some(shared), "it still waits for the password");
+    a.sign_in_answered(owner, Some(TYPED)).unwrap();
+    assert_eq!(last_run(&jobs), (shared, SHARED.to_owned()));
+}
+
+/// Another shared mailbox of the same owner's asking for the password meanwhile: the first isn't
+/// left checking with no run to finish it (#2153 review).
+#[test]
+fn another_shared_mailbox_asking_for_the_password_settles_the_one_being_added() {
+    let (mut a, owner, shared, jobs, _) = window();
+    let other = a.execute("account.addSharedMailbox", json!({"account": owner, "address": "sales@example.org"})).unwrap()["id"].as_u64().unwrap();
+    a.begin_shared_check(shared).unwrap();
+    a.execute("ui.sync", json!({"account": other})).unwrap();
+    assert!(a.session.mailbox.account(shared).is_none() && !a.shared_checking.contains(&shared), "not kept, not checking");
+    assert_eq!(a.ews_password_then, Some(other));
+    a.sign_in_answered(owner, Some(TYPED)).unwrap();
+    assert_eq!(last_run(&jobs), (other, "sales@example.org".to_owned()));
+}
+
 /// Not kept, and said so, in the add dialog: what each way of ending a shared mailbox's first read
 /// without its Inbox leaves (#2153 review).
 fn not_kept(a: &MailApp, shared: Id, owner: Id) {

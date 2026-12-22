@@ -2192,6 +2192,10 @@ pub struct MailApp {
     /// The fingerprint of the certificate an Exchange server account's server showed that needs
     /// the owner's say (its last run stopped at it), for File › Info. Not saved.
     pub(crate) ews_certificate: std::collections::HashMap<Id, String>,
+    /// The shared mailbox (#482) whose run stopped at the certificate question of
+    /// `ews_certificate`, by the account it signs in as, which the question is kept under: the run
+    /// that goes on once it is answered. None for that account's own run.
+    pub(crate) ews_certificate_run: std::collections::HashMap<Id, Id>,
     /// [`mailcraft_engine::Session::openings`] when the secrets in memory were last checked
     /// against the mailbox they belong to.
     secrets_opening: u64,
@@ -2698,6 +2702,7 @@ impl MailApp {
             ews_unreadable: Default::default(),
             ews_signed_in: Default::default(),
             ews_certificate: Default::default(),
+            ews_certificate_run: Default::default(),
             secrets_opening: 0,
             secret_cache: Default::default(),
             client_secrets: Default::default(),
@@ -3578,6 +3583,7 @@ impl MailApp {
             self.ews_unreadable.remove(&account);
             self.ews_signed_in.remove(&account);
             self.ews_certificate.remove(&account);
+            self.ews_certificate_run.remove(&account);
             // Then the one the credential store holds, read just before it is deleted; all are
             // sent to be revoked, and the removal goes on whatever comes of that (#2196).
             let (stored, unattributed) = self.google_grants_stored(&gone, &held);
@@ -3625,6 +3631,7 @@ impl MailApp {
                 self.ews_refused.remove(&before.id);
                 self.ews_signed_in.remove(&before.id);
                 self.ews_certificate.remove(&before.id);
+                self.ews_certificate_run.remove(&before.id);
             } else if outgoing_key_changed {
                 self.forget_outgoing_secret(&before);
                 self.outgoing_passwords.remove(&before.id);
@@ -5432,6 +5439,7 @@ impl MailApp {
             self.ews_unreadable.clear();
             self.ews_signed_in.clear();
             self.ews_certificate.clear();
+            self.ews_certificate_run.clear();
             // (Another mailbox's accounts may have the same ids, #503.)
             self.archive_reads.clear();
             self.archive_failed.clear();

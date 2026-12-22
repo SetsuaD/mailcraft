@@ -288,7 +288,11 @@ fn the_run_that_stopped_at_the_certificate_question_is_the_one_that_goes_on() {
         a.passwords.insert(owner, TYPED.into());
         let (stopped, email, mailbox) = if shared_stopped { (shared, SHARED, SHARED) } else { (owner, OWNER, "") };
         a.execute("ui.sync", json!({"account": stopped})).unwrap();
-        send(&mut a, &feed, EwsMailResult { account: stopped, email: email.into(), partial: false, untrusted: "an invented certificate".into(), ..piece(stopped) });
+        send(
+            &mut a,
+            &feed,
+            EwsMailResult { account: stopped, email: email.into(), partial: false, untrusted: "an invented certificate".into(), ..piece(stopped) },
+        );
         assert!(a.sync_rx.is_none() && a.ews_certificate.contains_key(&owner));
         let before = jobs.lock().unwrap().len();
         a.ews_certificate_settled(owner);

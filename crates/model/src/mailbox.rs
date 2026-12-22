@@ -3295,7 +3295,9 @@ impl Mailbox {
         let m = self.message_mut(id)?;
         // Into another account with its server's record of it, whose mailbox that is goes with it
         // (#2153 review). Moved on before its server was told, it is still where it was first.
-        if m.account != account && let Some(server) = m.server.as_mut() {
+        if m.account != account
+            && let Some(server) = m.server.as_mut()
+        {
             server.held_by = Some(server.held_by.unwrap_or(m.account)).filter(|holder| *holder != account);
         }
         // (The UID belonged to the old folder.)

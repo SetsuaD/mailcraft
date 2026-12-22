@@ -434,7 +434,15 @@ fn mail_moved_in_by_a_detour_goes_back_to_the_mailbox_whose_server_has_it() {
     s.mailbox.move_message(moved, kept).unwrap();
     s.mailbox.move_message(moved, inbox(&s, second)).unwrap();
     // The first shared mailbox's, into the second.
-    apply_ews_mail(&mut s, result(first, SHARED, EwsFolderDeltas { changed: vec![folder("SHARED-INBOX", "Inbox", FolderKind::Inbox)], afresh: true, ..Default::default() })).unwrap();
+    apply_ews_mail(
+        &mut s,
+        result(
+            first,
+            SHARED,
+            EwsFolderDeltas { changed: vec![folder("SHARED-INBOX", "Inbox", FolderKind::Inbox)], afresh: true, ..Default::default() },
+        ),
+    )
+    .unwrap();
     let theirs = s.mailbox.alloc_id();
     let server = ServerMessage { id: "SHARED-ITEM".into(), folder: "SHARED-INBOX".into(), ..Default::default() };
     let m = Message { id: theirs, account: first, folder: inbox(&s, first), subject: "Theirs".into(), server: Some(server), ..Default::default() };

@@ -473,7 +473,8 @@ fn a_move_into_a_shared_mailbox_done_again_after_undo_still_goes_back_to_the_own
 }
 
 /// The same by way of a folder on this computer: undone, it lies there again with its server's
-/// record, and the owner's mailbox still holds it (#2153 review).
+/// record, and the owner's mailbox still holds it. Done again, it is in the shared mailbox, and
+/// still goes back to the owner with it (#2153 review).
 #[test]
 fn undoing_a_move_from_this_computer_into_a_shared_mailbox_keeps_what_its_server_said() {
     let (mut s, owner) = session();
@@ -488,6 +489,15 @@ fn undoing_a_move_from_this_computer_into_a_shared_mailbox_keeps_what_its_server
     let m = s.mailbox.message(moved).unwrap();
     assert_eq!((m.account, m.folder, m.moving_out.is_some()), (here, kept, false));
     assert_eq!(m.server.as_ref().map(|s| (s.id.as_str(), s.held_by)), Some(("OWNER-ITEM", Some(owner))));
+    s.run("edit.redo", &json!({})).unwrap();
+    let m = s.mailbox.message(moved).unwrap();
+    assert_eq!((m.account, m.folder, m.moving_out.is_some()), (id, shared_inbox, false));
+    assert_eq!(m.server.as_ref().map(|s| (s.id.as_str(), s.held_by)), Some(("OWNER-ITEM", Some(owner))));
+    s.run("edit.undo", &json!({})).unwrap();
+    assert_eq!(s.mailbox.message(moved).unwrap().account, here);
+    s.run("edit.redo", &json!({})).unwrap();
+    s.mailbox.remove_account(id).unwrap();
+    assert_eq!(s.mailbox.message(moved).map(|m| m.account), Some(owner), "not lost with the shared mailbox");
 }
 
 /// Removing the owner takes its shared mailboxes with it, and the mail moved into them goes with

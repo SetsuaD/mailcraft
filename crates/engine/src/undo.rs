@@ -1757,13 +1757,15 @@ fn never_on_its_jmap_server(now: &Mailbox, m: &Message) -> bool {
 }
 
 /// Whether a message moved between two mailboxes of Exchange server accounts (into a shared mailbox,
-/// #482, or an online archive, or out of one), or into one from a folder on this computer it was
-/// moved to before, is still where it was on its server: by the same id in the same folder, which it
-/// keeps until the server makes the move.
+/// #482, or an online archive, or out of one), or between one and a folder on this computer, is
+/// still where it was on its server: by the same id in the same folder, which it keeps until the
+/// server makes the move. Either way round, as Undo and Redo ask it.
 fn still_where_it_was(t: &Message, c: &Message, now: &Mailbox) -> bool {
     let kind = |id: Id| now.account(id).map(|a| a.kind);
-    matches!(kind(t.account), Some(AccountKind::Exchange | AccountKind::Local))
-        && kind(c.account) == Some(AccountKind::Exchange)
+    let exchange_or_here = |kind| matches!(kind, Some(AccountKind::Exchange | AccountKind::Local));
+    let (there, here) = (kind(t.account), kind(c.account));
+    (exchange_or_here(there) && exchange_or_here(here))
+        && (there == Some(AccountKind::Exchange) || here == Some(AccountKind::Exchange))
         && c.moving_out.is_none()
         && match (&t.server, &c.server) {
             (Some(then), Some(server)) => !server.gone && !server.id.is_empty() && (&then.id, &then.folder) == (&server.id, &server.folder),

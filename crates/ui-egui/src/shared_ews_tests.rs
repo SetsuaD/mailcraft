@@ -33,7 +33,7 @@ fn window() -> (MailApp, Id, Id, Jobs, Sender) {
     let (jobs, feed): (Jobs, Sender) = Default::default();
     let (seen, pipe) = (jobs.clone(), feed.clone());
     a.services.ews = Some(Box::new(move |job| {
-        seen.lock().unwrap().push((job.request.clone(), job.secret.clone()));
+        seen.lock().unwrap().push((job.request.clone(), job.secret.to_string()));
         let (tx, rx) = mpsc::channel();
         *pipe.lock().unwrap() = Some(tx);
         rx
@@ -95,7 +95,7 @@ fn the_password_asked_for_is_the_owners_and_what_is_typed_is_kept_for_the_owner(
     a.dialog = None;
     let started = a.execute("ui.sync", json!({"account": shared, "password": TYPED})).unwrap();
     assert_eq!(started["started"], true);
-    assert_eq!(a.passwords.get(&owner).map(String::as_str), Some(TYPED));
+    assert_eq!(a.passwords.get(&owner).map(|s| s.as_str()), Some(TYPED));
     assert!(!a.passwords.contains_key(&shared));
 }
 
@@ -174,7 +174,7 @@ fn a_shared_mailbox_being_added_is_read_once_its_owners_password_is_typed() {
     let jobs = jobs.lock().unwrap();
     let (request, secret) = jobs.last().expect("the shared mailbox's run was handed to the host");
     assert_eq!((request.account, request.mailbox.as_str(), secret.as_str()), (shared, SHARED, TYPED));
-    assert_eq!(a.passwords.get(&owner).map(String::as_str), Some(TYPED));
+    assert_eq!(a.passwords.get(&owner).map(|s| s.as_str()), Some(TYPED));
     assert!(a.shared_checking.contains(&shared), "still being read");
     assert!(a.ews_password_then.is_none());
 }
